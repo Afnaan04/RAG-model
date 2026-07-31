@@ -1,0 +1,71 @@
+import { type ClassValue, clsx } from "clsx";
+import { twMerge } from "tailwind-merge";
+
+export function cn(...inputs: ClassValue[]): string {
+  return twMerge(clsx(inputs));
+}
+
+export function formatFileSize(bytes: number): string {
+  if (bytes === 0) return "0 B";
+  const k = 1024;
+  const sizes = ["B", "KB", "MB", "GB"];
+  const i = Math.floor(Math.log(bytes) / Math.log(k));
+  return `${parseFloat((bytes / Math.pow(k, i)).toFixed(1))} ${sizes[i]}`;
+}
+
+export function formatDate(date: string | Date): string {
+  return new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(new Date(date));
+}
+
+export function formatRelativeTime(date: string | Date): string {
+  const now = Date.now();
+  const then = new Date(date).getTime();
+  const diff = now - then;
+
+  if (diff < 60_000) return "just now";
+  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)}m ago`;
+  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)}h ago`;
+  return `${Math.floor(diff / 86_400_000)}d ago`;
+}
+
+export function scoreToColor(score: number): string {
+  if (score >= 0.85) return "text-emerald-400";
+  if (score >= 0.7) return "text-yellow-400";
+  return "text-red-400";
+}
+
+export function scoreToLabel(score: number): string {
+  if (score >= 0.85) return "High";
+  if (score >= 0.7) return "Medium";
+  return "Low";
+}
+
+export function mimeTypeToIcon(mimeType: string): string {
+  const map: Record<string, string> = {
+    "application/pdf": "📄",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document":
+      "📝",
+    "text/plain": "📃",
+    "text/csv": "📊",
+    "text/markdown": "📋",
+  };
+  return map[mimeType] ?? "📁";
+}
+
+export function getFileExtension(filename: string): string {
+  return filename.split(".").pop()?.toUpperCase() ?? "FILE";
+}
+
+export function copyToClipboard(text: string): Promise<void> {
+  return navigator.clipboard.writeText(text);
+}
+
+export function generateSessionId(): string {
+  return `session_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
+}

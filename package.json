@@ -1,0 +1,32 @@
+{
+  "name": "enterprise-rag",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Enterprise RAG Assistant - Production-ready Retrieval Augmented Generation application",
+  "scripts": {
+    "dev": "concurrently \"pnpm --filter backend dev\" \"pnpm --filter frontend dev\"",
+    "build": "pnpm --filter backend build && pnpm --filter frontend build",
+    "test": "pnpm --filter backend test",
+    "lint": "pnpm --filter backend lint && pnpm --filter frontend lint",
+    "format": "pnpm --filter backend format && pnpm --filter frontend format",
+    "clean": "rimraf backend/dist frontend/dist"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/express": "^5.0.6",
+    "@types/express-serve-static-core": "^5.1.2",
+    "@types/node": "^22.20.1",
+    "concurrently": "^8.2.2",
+    "globals": "^17.8.0",
+    "rimraf": "^5.0.5",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.65.0"
+  },
+  "engines": {
+    "node": ">=20.0.0",
+    "pnpm": ">=8.0.0"
+  },
+  "dependencies": {
+    "groq-sdk": "^1.4.1"
+  }
+}
