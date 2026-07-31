@@ -25,7 +25,7 @@ export function ChatPage(): React.JSX.Element {
         <div>
           <h1 className="text-sm font-semibold">Enterprise RAG Assistant</h1>
           <p className="text-xs text-muted-foreground">
-            Powered by Groq · Pinecone · HuggingFace
+            Powered by Groq · Pinecone
           </p>
         </div>
       </div>
