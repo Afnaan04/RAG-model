@@ -82,6 +82,7 @@ export class UploadService {
             mimeType: file.mimetype,
             pageNumber: 1, // PDF-specific pages would need per-chunk tracking
             chunkIndex: chunk.index,
+            uploadedAt: now,
             createdAt: now,
             updatedAt: now,
             namespace,
@@ -89,6 +90,9 @@ export class UploadService {
           },
         };
       });
+
+      // Check for existing document(s) with the same filename in this namespace before saving new one
+      const previousDuplicates = documentRepository.findAllByFilename(file.originalname, namespace);
 
       // 5. Upsert into Pinecone
       await this.pineconeService.upsertVectors(vectors, namespace);
@@ -103,11 +107,28 @@ export class UploadService {
         path: file.path,
         namespace,
         chunkCount: chunks.length,
-        createdAt: new Date(),
-        updatedAt: new Date(),
+        createdAt: new Date(now),
+        updatedAt: new Date(now),
       };
 
       documentRepository.save(document);
+
+      // 7. Remove stale vectors from previous upload(s) of the exact same file in this namespace
+      for (const prevDoc of previousDuplicates) {
+        if (prevDoc.id === documentId) continue;
+        try {
+          await this.pineconeService.deleteVectorsByDocumentId(prevDoc.id, namespace);
+          if (prevDoc.path && prevDoc.path !== file.path) {
+            this.cleanupFile(prevDoc.path);
+          }
+          documentRepository.delete(prevDoc.id);
+          logger.info(`Replaced previous version of '${file.originalname}' (${prevDoc.id}) with ${documentId}`);
+        } catch (cleanupErr) {
+          logger.warn(`Failed to clean up previous vectors for '${prevDoc.filename}' (${prevDoc.id})`, {
+            error: cleanupErr instanceof Error ? cleanupErr.message : String(cleanupErr),
+          });
+        }
+      }
 
       logger.info(`Document processed in ${elapsed(startTime)}ms`, {
         documentId,

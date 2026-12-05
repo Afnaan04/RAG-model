@@ -14,6 +14,7 @@ interface ChatContextValue {
   isLoading: boolean;
   isStreaming: boolean;
   currentNamespace: string;
+  selectedDocumentIds: string[];
   draftInput: string;
   addMessage: (message: ChatMessage) => void;
   updateLastMessage: (
@@ -26,8 +27,15 @@ interface ChatContextValue {
   setStreaming: (streaming: boolean) => void;
   clearChat: () => void;
   newSession: () => void;
-  loadSession: (sessionId: string, messages: ChatMessage[]) => void;
+  startSessionWithDocuments: (documentIds: string[]) => void;
+  loadSession: (
+    sessionId: string,
+    messages: ChatMessage[],
+    documentIds?: string[],
+  ) => void;
   setNamespace: (ns: string) => void;
+  setSelectedDocumentIds: (ids: string[]) => void;
+  toggleDocumentId: (id: string) => void;
   setDraftInput: (draft: string) => void;
 }
 
@@ -43,6 +51,7 @@ export function ChatProvider({
   const [isLoading, setLoading] = useState(false);
   const [isStreaming, setStreaming] = useState(false);
   const [currentNamespace, setNamespace] = useState("default");
+  const [selectedDocumentIds, setSelectedDocumentIds] = useState<string[]>([]);
   const [draftInput, setDraftInput] = useState("");
 
   const addMessage = useCallback((message: ChatMessage) => {
@@ -80,16 +89,34 @@ export function ChatProvider({
 
   const newSession = useCallback(() => {
     setMessages([]);
+    setSelectedDocumentIds([]);
+    setSessionId(generateSessionId());
+  }, []);
+
+  const startSessionWithDocuments = useCallback((documentIds: string[]) => {
+    setMessages([]);
+    setSelectedDocumentIds([...new Set(documentIds)]);
     setSessionId(generateSessionId());
   }, []);
 
   const loadSession = useCallback(
-    (targetSessionId: string, loadedMessages: ChatMessage[]) => {
+    (
+      targetSessionId: string,
+      loadedMessages: ChatMessage[],
+      documentIds: string[] = [],
+    ) => {
       setSessionId(targetSessionId);
       setMessages(loadedMessages);
+      setSelectedDocumentIds(documentIds);
     },
     [],
   );
+
+  const toggleDocumentId = useCallback((id: string) => {
+    setSelectedDocumentIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
+    );
+  }, []);
 
   return (
     <ChatContext.Provider
@@ -99,6 +126,7 @@ export function ChatProvider({
         isLoading,
         isStreaming,
         currentNamespace,
+        selectedDocumentIds,
         draftInput,
         addMessage,
         updateLastMessage,
@@ -106,8 +134,11 @@ export function ChatProvider({
         setStreaming,
         clearChat,
         newSession,
+        startSessionWithDocuments,
         loadSession,
         setNamespace,
+        setSelectedDocumentIds,
+        toggleDocumentId,
         setDraftInput,
       }}
     >

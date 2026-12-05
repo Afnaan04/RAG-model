@@ -1,3 +1,5 @@
+import https from 'https';
+import axios, { AxiosHeaders } from 'axios';
 import { Pinecone } from '@pinecone-database/pinecone';
 import { appConfig } from '../../config/app.config';
 import logger from '../../logger';
@@ -33,6 +35,7 @@ const RETRYABLE_ERROR_NAMES = new Set([
 const RETRYABLE_NETWORK_CODES = new Set([
   'ECONNRESET',
   'ECONNREFUSED',
+  'ECONNABORTED',
   'ETIMEDOUT',
   'EAI_AGAIN',
   'ENOTFOUND',
@@ -48,39 +51,73 @@ const RETRYABLE_NETWORK_CODES = new Set([
 let sharedClient: Pinecone | null = null;
 
 /**
- * Create a fetch wrapper that enforces a per-request timeout via AbortController.
+ * Create a fetch-compatible adapter backed by Axios + Node https.Agent.
+ * Avoids Node undici's rigid 10s connectTimeout and stale keep-alive socket resets.
  */
 function createTimeoutFetch(timeoutMs: number): typeof fetch {
+  const httpsAgent = new https.Agent({
+    keepAlive: false,
+    timeout: timeoutMs,
+  });
+
   return async (
     input: Parameters<typeof fetch>[0],
     init?: Parameters<typeof fetch>[1],
   ): Promise<Response> => {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(new Error(`Pinecone request timed out after ${timeoutMs}ms`)), timeoutMs);
+    const url =
+      typeof input === 'string'
+        ? input
+        : input instanceof URL
+          ? input.toString()
+          : input.url;
 
-    const externalSignal = init?.signal;
-    const onExternalAbort = (): void => {
-      controller.abort(externalSignal?.reason);
-    };
-
-    if (externalSignal) {
-      if (externalSignal.aborted) {
-        clearTimeout(timer);
-        controller.abort(externalSignal.reason);
+    const headers: Record<string, string> = {};
+    if (init?.headers) {
+      if (init.headers instanceof Headers) {
+        init.headers.forEach((value, key) => {
+          headers[key] = value;
+        });
+      } else if (Array.isArray(init.headers)) {
+        for (const [key, value] of init.headers) {
+          headers[key] = value;
+        }
       } else {
-        externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+        Object.assign(headers, init.headers);
       }
     }
 
-    try {
-      return await globalThis.fetch(input, {
-        ...init,
-        signal: controller.signal,
-      });
-    } finally {
-      clearTimeout(timer);
-      externalSignal?.removeEventListener('abort', onExternalAbort);
+    const res = await axios.request<ArrayBuffer>({
+      url,
+      method: init?.method ?? 'GET',
+      headers,
+      data: init?.body,
+      timeout: timeoutMs,
+      signal: init?.signal ?? undefined,
+      httpsAgent,
+      responseType: 'arraybuffer',
+      validateStatus: () => true,
+      maxBodyLength: Infinity,
+      maxContentLength: Infinity,
+    });
+
+    const responseHeaders = new Headers();
+    if (res.headers instanceof AxiosHeaders || typeof res.headers === 'object') {
+      for (const [key, val] of Object.entries(res.headers)) {
+        if (Array.isArray(val)) {
+          val.forEach((item) => responseHeaders.append(key, String(item)));
+        } else if (val !== undefined) {
+          responseHeaders.set(key, String(val));
+        }
+      }
     }
+
+    // 204/304 responses cannot carry a body in the Web Response constructor
+    const nullBodyStatus = res.status === 204 || res.status === 205 || res.status === 304;
+    return new Response(nullBodyStatus ? null : res.data, {
+      status: res.status,
+      statusText: res.statusText,
+      headers: responseHeaders,
+    });
   };
 }
 

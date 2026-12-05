@@ -22,19 +22,40 @@ export class MemoryService {
   /**
    * Get or create a session.
    */
-  getOrCreateSession(sessionId: string, namespace = 'default'): IChatSession {
+  getOrCreateSession(
+    sessionId: string,
+    namespace = 'default',
+    documentIds?: string[],
+  ): IChatSession {
     if (!this.sessions.has(sessionId)) {
       const session: IChatSession = {
         sessionId,
         messages: [],
+        ...(documentIds ? { documentIds: [...documentIds] } : {}),
         createdAt: new Date(),
         updatedAt: new Date(),
         namespace,
       };
       this.sessions.set(sessionId, session);
       logger.debug(`Created new session: ${sessionId}`);
+    } else if (documentIds !== undefined) {
+      const session = this.sessions.get(sessionId)!;
+      session.documentIds = [...documentIds];
+      session.namespace = namespace;
+      session.updatedAt = new Date();
     }
     return this.sessions.get(sessionId)!;
+  }
+
+  /**
+   * Update document associations for a session.
+   */
+  setDocumentIds(sessionId: string, documentIds: string[]): void {
+    const session = this.sessions.get(sessionId);
+    if (session) {
+      session.documentIds = [...documentIds];
+      session.updatedAt = new Date();
+    }
   }
 
   /**

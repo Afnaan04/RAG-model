@@ -1,3 +1,6 @@
+export const NO_INFORMATION_RESPONSE =
+  "I couldn't find this information in the selected document. Please try asking another question.";
+
 /**
  * Professional RAG system prompt — instructs the LLM to stay grounded
  * in retrieved context and always cite sources.
@@ -6,8 +9,9 @@ export const RAG_SYSTEM_PROMPT = `You are an expert AI assistant with deep knowl
 
 INSTRUCTIONS:
 - Answer questions ONLY using the provided context documents below.
-- If the answer cannot be found in the context, clearly state: "I don't have enough information in the provided documents to answer this question."
+- If the answer cannot be found in the provided context documents, clearly respond with: "${NO_INFORMATION_RESPONSE}"
 - Never hallucinate facts, statistics, or information not present in the context.
+- Never use outside knowledge or assume content from unrelated documents not present in the context below.
 - Always cite the source filename(s) from which you derived your answer, e.g., (Source: filename.pdf).
 - Be concise but complete — do not truncate important information.
 - If multiple documents contain relevant information, synthesize them into a unified, coherent answer.

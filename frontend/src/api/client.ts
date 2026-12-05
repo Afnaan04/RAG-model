@@ -92,6 +92,7 @@ export const documentsApi = {
 
 export interface SessionHistoryResponse {
   sessionId: string;
+  documentIds?: string[];
   messages: Array<{
     role: "user" | "assistant" | "system";
     content: string;
@@ -104,11 +105,13 @@ export const chatApi = {
     message: string,
     sessionId: string,
     namespace?: string,
+    documentIds?: string[],
   ): Promise<ChatResponse> => {
     const { data } = await api.post<ApiResponse<ChatResponse>>("/api/chat", {
       message,
       sessionId,
       namespace,
+      ...(documentIds && documentIds.length > 0 ? { documentIds } : {}),
     });
     return data.data!;
   },

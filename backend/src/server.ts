@@ -1,11 +1,22 @@
 import { createApp } from './app';
 import { appConfig } from './config/app.config';
 import { UploadService } from './services/upload.service';
+import { PineconeService } from './services/vectorstore/pinecone.service';
+import { documentRepository } from './repositories/document.repository';
 import logger from './logger';
 
 async function bootstrap(): Promise<void> {
   // Ensure upload directory exists before accepting requests
   UploadService.ensureUploadDirectory();
+
+  // Reconcile document metadata store with existing Pinecone vectors (non-blocking)
+  const pineconeService = new PineconeService();
+  void pineconeService.listNamespaceDocuments(appConfig.pinecone.namespace).then((docs) => {
+    const added = documentRepository.saveManyIfMissing(docs);
+    if (added > 0) {
+      logger.info(`Synced ${added} existing document(s) from Pinecone namespace '${appConfig.pinecone.namespace}'`);
+    }
+  });
 
   const app = createApp();
   const { port, nodeEnv } = appConfig.server;

@@ -57,6 +57,7 @@ export interface ChatSession {
   sessionId: string;
   messageCount: number;
   namespace: string;
+  documentIds?: string[];
   createdAt: string;
   updatedAt: string;
   lastMessage: string;

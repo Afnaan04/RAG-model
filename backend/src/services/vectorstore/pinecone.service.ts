@@ -2,6 +2,7 @@ import { Pinecone } from '@pinecone-database/pinecone';
 import { appConfig } from '../../config/app.config';
 import { PineconeError } from '../../errors';
 import {
+  IDocument,
   IDocumentMetadata,
   IIndexStats,
   IVectorMatch,
@@ -184,13 +185,35 @@ export class PineconeService implements IVectorStoreService {
         `Pinecone similaritySearch (namespace='${namespace}')`,
       );
 
-      return (response.matches ?? [])
+      let matches = (response.matches ?? [])
         .filter((match) => match.metadata !== undefined)
         .map((match) => ({
           id: match.id,
           score: match.score ?? 0,
           metadata: match.metadata as unknown as IDocumentMetadata,
         }));
+
+      // Defense-in-depth post-filter when documentId metadata filter is supplied
+      const docFilter = filter?.documentId as
+        | string
+        | { $eq?: string; $in?: string[] }
+        | undefined;
+      if (docFilter) {
+        const allowedIds = new Set<string>(
+          typeof docFilter === 'string'
+            ? [docFilter]
+            : docFilter.$eq
+              ? [docFilter.$eq]
+              : Array.isArray(docFilter.$in)
+                ? docFilter.$in
+                : [],
+        );
+        if (allowedIds.size > 0) {
+          matches = matches.filter((m) => allowedIds.has(m.metadata.documentId));
+        }
+      }
+
+      return matches;
     } catch (error) {
       if (error instanceof PineconeError) throw error;
       logger.error('Pinecone similarity search error', extractErrorDetails(error));
@@ -267,6 +290,74 @@ export class PineconeService implements IVectorStoreService {
         formatPineconeErrorMessage(error, 'Delete namespace failed', this.indexName),
         extractErrorDetails(error),
       );
+    }
+  }
+
+  /**
+   * Discover unique document metadata records currently stored in a Pinecone namespace.
+   */
+  async listNamespaceDocuments(namespace: string): Promise<IDocument[]> {
+    try {
+      const index = await this.getNamespacedIndex(namespace);
+      const vectorIds: string[] = [];
+      let paginationToken: string | undefined;
+
+      do {
+        const page = await withPineconeRetry(
+          () =>
+            index.listPaginated({
+              limit: 100,
+              ...(paginationToken ? { paginationToken } : {}),
+            }),
+          `Pinecone listNamespaceDocuments '${namespace}'`,
+        );
+
+        const ids = (page.vectors ?? []).map((v) => v.id).filter(Boolean) as string[];
+        vectorIds.push(...ids);
+        paginationToken = page.pagination?.next;
+      } while (paginationToken);
+
+      if (vectorIds.length === 0) return [];
+
+      const docMap = new Map<string, IDocument>();
+      const batches = chunkArray(vectorIds, 100);
+
+      for (const batch of batches) {
+        const fetched = await withPineconeRetry(
+          () => index.fetch(batch),
+          `Pinecone fetch metadata batch (${batch.length})`,
+        );
+
+        for (const record of Object.values(fetched.records ?? {})) {
+          const meta = record?.metadata as Partial<IDocumentMetadata> | undefined;
+          if (!meta?.documentId || !meta.filename) continue;
+
+          const existing = docMap.get(meta.documentId);
+          if (existing) {
+            existing.chunkCount += 1;
+          } else {
+            const created = meta.uploadedAt || meta.createdAt || new Date().toISOString();
+            const updated = meta.updatedAt || created;
+            docMap.set(meta.documentId, {
+              id: meta.documentId,
+              filename: meta.filename,
+              originalName: meta.filename,
+              mimeType: meta.mimeType || 'application/octet-stream',
+              size: 0,
+              path: meta.source || '',
+              namespace: meta.namespace || namespace,
+              chunkCount: 1,
+              createdAt: new Date(created),
+              updatedAt: new Date(updated),
+            });
+          }
+        }
+      }
+
+      return Array.from(docMap.values());
+    } catch (error) {
+      logger.warn(`Could not hydrate documents from Pinecone namespace '${namespace}'`, extractErrorDetails(error));
+      return [];
     }
   }
 

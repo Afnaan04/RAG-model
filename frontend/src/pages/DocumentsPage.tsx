@@ -17,6 +17,7 @@ import {
   ChevronDown,
   ChevronUp,
   Database,
+  MessageSquare,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -24,6 +25,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { useDocuments, useDeleteDocument } from "@/hooks/useDocuments";
+import { useChatContext } from "@/contexts/ChatContext";
 import { toast } from "@/hooks/useToast";
 import {
   formatFileSize,
@@ -57,6 +59,7 @@ export function DocumentsPage(): React.JSX.Element {
     refetch,
   } = useDocuments();
   const { mutateAsync: deleteDoc, isPending: isDeleting } = useDeleteDocument();
+  const { startSessionWithDocuments } = useChatContext();
 
   const namespaces = useMemo(() => {
     const unique = Array.from(new Set(documents.map((d) => d.namespace)));
@@ -397,6 +400,21 @@ export function DocumentsPage(): React.JSX.Element {
 
                             {/* Actions */}
                             <div className="flex items-center justify-end gap-2 shrink-0">
+                              {doc.chunkCount > 0 && (
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  onClick={() => {
+                                    startSessionWithDocuments([doc.id]);
+                                    navigate("/");
+                                  }}
+                                  className="text-xs gap-1.5 border-rosegold/35 text-rosegold-light hover:bg-primary/15"
+                                >
+                                  <MessageSquare className="h-3.5 w-3.5 text-rosegold" />
+                                  <span>Ask AI</span>
+                                </Button>
+                              )}
+
                               <Button
                                 variant="ghost"
                                 size="sm"

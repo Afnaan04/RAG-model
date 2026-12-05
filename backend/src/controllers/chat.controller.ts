@@ -92,6 +92,7 @@ export class ChatController {
         sessionId: s.sessionId as string,
         messageCount: s.messages.length,
         namespace: s.namespace,
+        documentIds: s.documentIds ?? [],
         createdAt: s.createdAt,
         updatedAt: s.updatedAt,
         lastMessage: s.messages.at(-1)?.content.slice(0, 80) ?? '',
@@ -109,7 +110,14 @@ export class ChatController {
     try {
       const { sessionId } = req.params;
       const history = memoryService.getHistory(sessionId as string);
-      res.json(successResponse({ sessionId, messages: history }));
+      const meta = memoryService.getSessionMetadata(sessionId as string);
+      res.json(
+        successResponse({
+          sessionId,
+          messages: history,
+          documentIds: meta?.documentIds ?? [],
+        }),
+      );
     } catch (error) {
       next(error);
     }

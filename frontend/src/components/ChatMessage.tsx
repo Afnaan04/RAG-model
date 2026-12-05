@@ -314,9 +314,14 @@ function SourceChip({ source }: { source: SourceCitation }): React.JSX.Element {
           <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-card border border-border">
             <FileText className="h-3.5 w-3.5 text-rosegold" />
           </div>
-          <span className="font-medium truncate text-foreground">
-            {source.filename}
-          </span>
+          <div className="min-w-0">
+            <span className="font-medium truncate block text-foreground">
+              {source.filename}
+            </span>
+            <span className="text-[10px] text-muted-foreground font-mono block truncate">
+              doc:{source.documentId.slice(0, 8)} · chunk #{source.chunkIndex + 1}
+            </span>
+          </div>
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
           <span className="text-[11px] text-muted-foreground font-mono">

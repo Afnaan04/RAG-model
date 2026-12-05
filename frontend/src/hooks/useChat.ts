@@ -40,7 +40,14 @@ export function useChat(): {
 
       try {
         const namespace = settings?.namespace ?? ctx.currentNamespace;
-        const response = await chatApi.send(message, ctx.sessionId, namespace);
+        const documentIds =
+          ctx.selectedDocumentIds.length > 0 ? ctx.selectedDocumentIds : undefined;
+        const response = await chatApi.send(
+          message,
+          ctx.sessionId,
+          namespace,
+          documentIds,
+        );
 
         const assistantMsg: ChatMessage = {
           id: uuidv4(),
@@ -92,6 +99,8 @@ export function useChat(): {
 
       try {
         const namespace = settings?.namespace ?? ctx.currentNamespace;
+        const documentIds =
+          ctx.selectedDocumentIds.length > 0 ? ctx.selectedDocumentIds : undefined;
         const response = await fetch("/api/chat/stream", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -99,6 +108,7 @@ export function useChat(): {
             message,
             sessionId: ctx.sessionId,
             namespace,
+            ...(documentIds ? { documentIds } : {}),
           }),
           signal: abortRef.current.signal,
         });

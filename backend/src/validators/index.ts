@@ -7,6 +7,8 @@ export const chatRequestSchema = z.object({
     .max(10000, 'Message must not exceed 10,000 characters'),
   sessionId: z.string().min(1, 'Session ID is required').max(128),
   namespace: z.string().max(128).optional(),
+  documentId: z.string().min(1).max(128).optional(),
+  documentIds: z.array(z.string().min(1).max(128)).max(50).optional(),
 });
 
 export const uploadRequestSchema = z.object({

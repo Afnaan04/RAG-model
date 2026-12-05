@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { Badge } from "@/components/ui/badge";
 import { useUploadDocuments } from "@/hooks/useDocuments";
+import { useChatContext } from "@/contexts/ChatContext";
 import { toast } from "@/hooks/useToast";
 import { cn, formatFileSize, getFileExtension } from "@/lib/utils";
 
@@ -41,6 +42,7 @@ export function UploadZone({
   const [isDragging, setDragging] = useState(false);
   const [files, setFiles] = useState<FileItem[]>([]);
   const { mutateAsync: upload, isPending } = useUploadDocuments();
+  const { startSessionWithDocuments } = useChatContext();
 
   const validateFile = (file: File): string | null => {
     const ext = `.${file.name.split(".").pop()?.toLowerCase()}`;
@@ -122,6 +124,10 @@ export function UploadZone({
         ),
       );
 
+      if (result.documents && result.documents.length > 0) {
+        startSessionWithDocuments(result.documents.map((d) => d.id));
+      }
+
       toast({
         title: "Documents indexed successfully",
         description: `${targetItems.length} file(s) processed (${result.totalChunks} chunks created).`,
@@ -134,12 +140,12 @@ export function UploadZone({
         prev.map((f) =>
           targetIds.has(f.id) && f.status === "uploading"
             ? {
-                ...f,
-                status: "error",
-                progress: 0,
-                error: errMessage,
-                retryable: true,
-              }
+              ...f,
+              status: "error",
+              progress: 0,
+              error: errMessage,
+              retryable: true,
+            }
             : f,
         ),
       );

@@ -86,7 +86,7 @@ export function Sidebar({
           content: m.content,
           timestamp: new Date(m.timestamp),
         }));
-      loadSession(targetId, restored);
+      loadSession(targetId, restored, detail.documentIds ?? []);
       navigate("/");
       onCloseMobile?.();
     } catch {

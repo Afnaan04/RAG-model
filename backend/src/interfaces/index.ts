@@ -38,6 +38,7 @@ export interface IDocumentMetadata {
   mimeType: string;
   pageNumber: number;
   chunkIndex: number;
+  uploadedAt: string;
   createdAt: string;
   updatedAt: string;
   namespace: string;
@@ -62,11 +63,13 @@ export interface IChatMessage {
   role: 'user' | 'assistant' | 'system';
   content: string;
   timestamp: Date;
+  documentScopeKey?: string;
 }
 
 export interface IChatSession {
   sessionId: string;
   messages: IChatMessage[];
+  documentIds?: string[];
   createdAt: Date;
   updatedAt: Date;
   namespace: string;
@@ -76,6 +79,8 @@ export interface IChatRequest {
   message: string;
   sessionId: string;
   namespace?: string;
+  documentId?: string;
+  documentIds?: string[];
 }
 
 export interface ISourceCitation {

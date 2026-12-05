@@ -15,6 +15,7 @@ export interface RetrievedChunk {
 
 /**
  * Retriever service — embeds a query and finds the most relevant chunks in Pinecone.
+ * Supports strict documentId filtering so queries only retrieve from selected documents.
  */
 export class RetrieverService {
   constructor(
@@ -23,27 +24,51 @@ export class RetrieverService {
   ) {}
 
   /**
-   * Run similarity search and return enriched chunk results.
+   * Run similarity search and return enriched chunk results scoped by optional documentIds.
    */
   async retrieve(
     query: string,
     namespace: string,
     topK?: number,
+    documentIds?: string[],
     filter?: Record<string, unknown>,
   ): Promise<RetrievedChunk[]> {
     const k = topK ?? appConfig.retrieval.topK;
+    const normalizedDocIds = [
+      ...new Set((documentIds ?? []).map((id) => id.trim()).filter(Boolean)),
+    ];
 
-    logger.debug(`Retrieving top-${k} chunks for query in namespace '${namespace}'`);
+    const effectiveFilter: Record<string, unknown> | undefined =
+      normalizedDocIds.length === 1
+        ? { ...(filter ?? {}), documentId: { $eq: normalizedDocIds[0] } }
+        : normalizedDocIds.length > 1
+          ? { ...(filter ?? {}), documentId: { $in: normalizedDocIds } }
+          : filter;
+
+    logger.debug(`Retrieving top-${k} chunks in namespace '${namespace}'`, {
+      documentIds: normalizedDocIds,
+      hasMetadataFilter: Boolean(effectiveFilter),
+    });
 
     const queryEmbedding = await this.embeddingService.embedText(query);
     const matches = await this.pineconeService.similaritySearch(
       queryEmbedding,
       k,
       namespace,
-      filter,
+      effectiveFilter,
     );
 
-    return this.formatMatches(matches);
+    const formatted = this.formatMatches(matches);
+    const scoped =
+      normalizedDocIds.length > 0
+        ? formatted.filter((chunk) => normalizedDocIds.includes(chunk.documentId))
+        : formatted;
+
+    logger.debug(`Retrieved ${scoped.length} chunk(s)`, {
+      documents: [...new Set(scoped.map((c) => `${c.filename} (${c.documentId})`))],
+    });
+
+    return scoped;
   }
 
   private formatMatches(matches: IVectorMatch[]): RetrievedChunk[] {
