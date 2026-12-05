@@ -35,9 +35,9 @@ export function formatRelativeTime(date: string | Date): string {
 }
 
 export function scoreToColor(score: number): string {
-  if (score >= 0.85) return "text-emerald-400";
-  if (score >= 0.7) return "text-yellow-400";
-  return "text-red-400";
+  if (score >= 0.85) return "text-emerald-300 border-emerald-500/35 bg-emerald-500/10";
+  if (score >= 0.7) return "text-rosegold-light border-rosegold/40 bg-rosegold/10";
+  return "text-amber-300 border-amber-500/35 bg-amber-500/10";
 }
 
 export function scoreToLabel(score: number): string {
@@ -46,16 +46,16 @@ export function scoreToLabel(score: number): string {
   return "Low";
 }
 
-export function mimeTypeToIcon(mimeType: string): string {
+export function mimeTypeToLabel(mimeType: string): string {
   const map: Record<string, string> = {
-    "application/pdf": "📄",
+    "application/pdf": "PDF",
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document":
-      "📝",
-    "text/plain": "📃",
-    "text/csv": "📊",
-    "text/markdown": "📋",
+      "DOCX",
+    "text/plain": "TXT",
+    "text/csv": "CSV",
+    "text/markdown": "MD",
   };
-  return map[mimeType] ?? "📁";
+  return map[mimeType] ?? "FILE";
 }
 
 export function getFileExtension(filename: string): string {

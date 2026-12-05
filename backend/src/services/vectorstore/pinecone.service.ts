@@ -8,6 +8,13 @@ import {
   IVectorStoreService,
 } from '../../interfaces';
 import logger from '../../logger';
+import { chunkArray } from '../../utils/helpers';
+import {
+  extractErrorDetails,
+  formatPineconeErrorMessage,
+  getPineconeClient,
+  withPineconeRetry,
+} from './pinecone.client';
 
 /**
  * Pinecone vector store service.
@@ -16,10 +23,64 @@ import logger from '../../logger';
 export class PineconeService implements IVectorStoreService {
   private readonly client: Pinecone;
   private readonly indexName: string;
+  private resolvedHost: string | undefined;
+  private verifiedIndexDimension = false;
 
   constructor() {
-    this.client = new Pinecone({ apiKey: appConfig.pinecone.apiKey });
+    this.client = getPineconeClient();
     this.indexName = appConfig.pinecone.index;
+    this.resolvedHost = appConfig.pinecone.indexHost;
+  }
+
+  /**
+   * Ensure index exists, is ready, matches expected embedding dimension, and cache its host.
+   */
+  async ensureIndexReady(): Promise<string> {
+    if (this.resolvedHost && this.verifiedIndexDimension) {
+      return this.resolvedHost;
+    }
+
+    try {
+      const description = await withPineconeRetry(
+        () => this.client.describeIndex(this.indexName),
+        `Pinecone describeIndex '${this.indexName}'`,
+      );
+
+      if (description.dimension !== appConfig.embedding.dimension) {
+        throw new PineconeError(
+          `Index '${this.indexName}' has dimension ${description.dimension}, which does not match embedding model '${appConfig.embedding.model}' dimension ${appConfig.embedding.dimension}.`,
+        );
+      }
+
+      if (description.status && !description.status.ready) {
+        throw new PineconeError(
+          `Pinecone index '${this.indexName}' is not ready yet (state: ${description.status.state ?? 'unknown'}).`,
+        );
+      }
+
+      if (!this.resolvedHost && description.host) {
+        this.resolvedHost = description.host;
+      }
+
+      if (!this.resolvedHost) {
+        throw new PineconeError(`Could not resolve host URL for Pinecone index '${this.indexName}'.`);
+      }
+
+      this.verifiedIndexDimension = true;
+      return this.resolvedHost;
+    } catch (error) {
+      if (error instanceof PineconeError) throw error;
+      logger.error('Pinecone index verification error', extractErrorDetails(error));
+      throw new PineconeError(
+        formatPineconeErrorMessage(error, 'Index verification failed', this.indexName),
+        extractErrorDetails(error),
+      );
+    }
+  }
+
+  private async getNamespacedIndex(namespace: string) {
+    const host = await this.ensureIndexReady();
+    return this.client.index(this.indexName, host).namespace(namespace);
   }
 
   /**
@@ -31,32 +92,58 @@ export class PineconeService implements IVectorStoreService {
   ): Promise<void> {
     if (vectors.length === 0) return;
 
-    try {
-      const index = this.client.index(this.indexName).namespace(namespace);
-
-      // Pinecone recommends batches of 100
-      const BATCH_SIZE = 100;
-      const batches: (typeof vectors)[] = [];
-      for (let i = 0; i < vectors.length; i += BATCH_SIZE) {
-        batches.push(vectors.slice(i, i + BATCH_SIZE));
+    for (const vec of vectors) {
+      if (!vec.id) {
+        throw new PineconeError('Vector record is missing a unique ID');
       }
+      if (
+        !Array.isArray(vec.values) ||
+        vec.values.length !== appConfig.embedding.dimension ||
+        !vec.values.every((n) => typeof n === 'number' && Number.isFinite(n))
+      ) {
+        throw new PineconeError(
+          `Vector '${vec.id}' has invalid embedding dimension: expected ${appConfig.embedding.dimension}, got ${Array.isArray(vec.values) ? vec.values.length : 0}`,
+        );
+      }
+      if (!vec.metadata?.documentId || !vec.metadata?.filename) {
+        throw new PineconeError(`Vector '${vec.id}' is missing required document metadata`);
+      }
+    }
 
-      logger.debug(`Upserting ${vectors.length} vectors in ${batches.length} batches`);
+    try {
+      const index = await this.getNamespacedIndex(namespace);
 
-      for (const batch of batches) {
-        await index.upsert(
-          batch.map((v) => ({
-            id: v.id,
-            values: v.values,
-            metadata: v.metadata as unknown as Record<string, string | number | boolean>,
-          })),
+      // Smaller batches reduce request payload size and prevent upload timeouts on slower links
+      const BATCH_SIZE = 40;
+      const batches = chunkArray(vectors, BATCH_SIZE);
+
+      logger.debug(`Upserting ${vectors.length} vectors in ${batches.length} batch(es)`);
+
+      for (let i = 0; i < batches.length; i++) {
+        const batch = batches[i];
+        if (!batch || batch.length === 0) continue;
+
+        await withPineconeRetry(
+          () =>
+            index.upsert(
+              batch.map((v) => ({
+                id: v.id,
+                values: v.values,
+                metadata: v.metadata as unknown as Record<string, string | number | boolean>,
+              })),
+            ),
+          `Pinecone upsert batch ${i + 1}/${batches.length}`,
         );
       }
 
       logger.info(`Successfully upserted ${vectors.length} vectors to namespace '${namespace}'`);
     } catch (error) {
-      logger.error('Pinecone upsert error', { error });
-      throw new PineconeError(error instanceof Error ? error.message : 'Upsert failed', error);
+      if (error instanceof PineconeError) throw error;
+      logger.error('Pinecone upsert error', extractErrorDetails(error));
+      throw new PineconeError(
+        formatPineconeErrorMessage(error, 'Upsert failed', this.indexName),
+        extractErrorDetails(error),
+      );
     }
   }
 
@@ -69,8 +156,17 @@ export class PineconeService implements IVectorStoreService {
     namespace: string,
     filter?: Record<string, unknown>,
   ): Promise<IVectorMatch[]> {
+    if (
+      !Array.isArray(queryVector) ||
+      queryVector.length !== appConfig.embedding.dimension
+    ) {
+      throw new PineconeError(
+        `Query vector dimension mismatch: expected ${appConfig.embedding.dimension}, got ${Array.isArray(queryVector) ? queryVector.length : 0}`,
+      );
+    }
+
     try {
-      const index = this.client.index(this.indexName).namespace(namespace);
+      const index = await this.getNamespacedIndex(namespace);
 
       const queryOptions: Parameters<typeof index.query>[0] = {
         vector: queryVector,
@@ -83,7 +179,10 @@ export class PineconeService implements IVectorStoreService {
         queryOptions.filter = filter as Record<string, string | number | boolean | object>;
       }
 
-      const response = await index.query(queryOptions);
+      const response = await withPineconeRetry(
+        () => index.query(queryOptions),
+        `Pinecone similaritySearch (namespace='${namespace}')`,
+      );
 
       return (response.matches ?? [])
         .filter((match) => match.metadata !== undefined)
@@ -93,10 +192,11 @@ export class PineconeService implements IVectorStoreService {
           metadata: match.metadata as unknown as IDocumentMetadata,
         }));
     } catch (error) {
-      logger.error('Pinecone similarity search error', { error });
+      if (error instanceof PineconeError) throw error;
+      logger.error('Pinecone similarity search error', extractErrorDetails(error));
       throw new PineconeError(
-        error instanceof Error ? error.message : 'Similarity search failed',
-        error,
+        formatPineconeErrorMessage(error, 'Similarity search failed', this.indexName),
+        extractErrorDetails(error),
       );
     }
   }
@@ -106,29 +206,45 @@ export class PineconeService implements IVectorStoreService {
    */
   async deleteVectorsByDocumentId(documentId: string, namespace: string): Promise<void> {
     try {
-      const index = this.client.index(this.indexName).namespace(namespace);
+      const index = await this.getNamespacedIndex(namespace);
 
-      // Query vectors with this documentId to get their IDs
-      const queryResponse = await index.listPaginated({ prefix: `${documentId}_` });
-      const vectorIds = (queryResponse.vectors ?? []).map((v) => v.id).filter(Boolean) as string[];
+      const vectorIds: string[] = [];
+      let paginationToken: string | undefined;
+
+      do {
+        const page = await withPineconeRetry(
+          () =>
+            index.listPaginated({
+              prefix: `${documentId}_`,
+              ...(paginationToken ? { paginationToken } : {}),
+            }),
+          `Pinecone listPaginated '${documentId}'`,
+        );
+
+        const pageIds = (page.vectors ?? []).map((v) => v.id).filter(Boolean) as string[];
+        vectorIds.push(...pageIds);
+        paginationToken = page.pagination?.next;
+      } while (paginationToken);
 
       if (vectorIds.length > 0) {
         // Delete in batches of 1000 (Pinecone limit)
-        const BATCH_SIZE = 1000;
-        for (let i = 0; i < vectorIds.length; i += BATCH_SIZE) {
-          await index.deleteMany(vectorIds.slice(i, i + BATCH_SIZE));
+        const batches = chunkArray(vectorIds, 1000);
+        for (const batch of batches) {
+          await withPineconeRetry(
+            () => index.deleteMany(batch),
+            `Pinecone deleteMany (${batch.length} vectors)`,
+          );
         }
         logger.info(`Deleted ${vectorIds.length} vectors for document '${documentId}'`);
       } else {
-        // Fallback: delete by metadata filter if list doesn't work
-        await index.deleteMany({ documentId } as unknown as string[]);
-        logger.info(`Deleted vectors for document '${documentId}' via filter`);
+        logger.info(`No vectors found in Pinecone for document '${documentId}'`);
       }
     } catch (error) {
-      logger.error('Pinecone delete error', { error });
+      if (error instanceof PineconeError) throw error;
+      logger.error('Pinecone delete error', extractErrorDetails(error));
       throw new PineconeError(
-        error instanceof Error ? error.message : 'Delete vectors failed',
-        error,
+        formatPineconeErrorMessage(error, 'Delete vectors failed', this.indexName),
+        extractErrorDetails(error),
       );
     }
   }
@@ -138,14 +254,18 @@ export class PineconeService implements IVectorStoreService {
    */
   async deleteNamespace(namespace: string): Promise<void> {
     try {
-      const index = this.client.index(this.indexName).namespace(namespace);
-      await index.deleteAll();
+      const index = await this.getNamespacedIndex(namespace);
+      await withPineconeRetry(
+        () => index.deleteAll(),
+        `Pinecone deleteNamespace '${namespace}'`,
+      );
       logger.info(`Deleted namespace '${namespace}'`);
     } catch (error) {
-      logger.error('Pinecone delete namespace error', { error });
+      if (error instanceof PineconeError) throw error;
+      logger.error('Pinecone delete namespace error', extractErrorDetails(error));
       throw new PineconeError(
-        error instanceof Error ? error.message : 'Delete namespace failed',
-        error,
+        formatPineconeErrorMessage(error, 'Delete namespace failed', this.indexName),
+        extractErrorDetails(error),
       );
     }
   }
@@ -155,8 +275,13 @@ export class PineconeService implements IVectorStoreService {
    */
   async describeIndexStats(): Promise<IIndexStats> {
     try {
-      const index = this.client.index(this.indexName);
-      const stats = await index.describeIndexStats();
+      const host = await this.ensureIndexReady();
+      const index = this.client.index(this.indexName, host);
+      const stats = await withPineconeRetry(
+        () => index.describeIndexStats(),
+        `Pinecone describeIndexStats '${this.indexName}'`,
+      );
+
       return {
         totalVectorCount: stats.totalRecordCount ?? 0,
         namespaces: Object.fromEntries(
@@ -165,13 +290,14 @@ export class PineconeService implements IVectorStoreService {
             { vectorCount: val.recordCount ?? 0 },
           ]),
         ),
-        dimension: stats.dimension ?? 384,
+        dimension: stats.dimension ?? appConfig.embedding.dimension,
       };
     } catch (error) {
-      logger.error('Pinecone describe stats error', { error });
+      if (error instanceof PineconeError) throw error;
+      logger.error('Pinecone describe stats error', extractErrorDetails(error));
       throw new PineconeError(
-        error instanceof Error ? error.message : 'Describe stats failed',
-        error,
+        formatPineconeErrorMessage(error, 'Describe stats failed', this.indexName),
+        extractErrorDetails(error),
       );
     }
   }

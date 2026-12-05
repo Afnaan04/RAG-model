@@ -55,25 +55,40 @@ export class UploadService {
       const texts = chunks.map((c) => c.text);
       const embeddings = await this.embeddingService.embedBatch(texts);
 
-      // 4. Prepare vectors with metadata
+      if (embeddings.length !== chunks.length) {
+        throw new UploadError(
+          `Embedding count (${embeddings.length}) does not match chunk count (${chunks.length}) for '${file.originalname}'`,
+        );
+      }
+
+      // 4. Prepare vectors with metadata and verify dimensions
       const now = new Date().toISOString();
-      const vectors = chunks.map((chunk, i) => ({
-        id: `${documentId}_${i}`,
-        values: embeddings[i] ?? [],
-        metadata: {
-          documentId,
-          chunkId: uuidv4(),
-          filename: file.originalname,
-          source: file.path,
-          mimeType: file.mimetype,
-          pageNumber: 1, // PDF-specific pages would need per-chunk tracking
-          chunkIndex: chunk.index,
-          createdAt: now,
-          updatedAt: now,
-          namespace,
-          text: chunk.text,
-        },
-      }));
+      const vectors = chunks.map((chunk, i) => {
+        const values = embeddings[i];
+        if (!values || values.length !== appConfig.embedding.dimension) {
+          throw new UploadError(
+            `Invalid embedding dimension at chunk ${i} for '${file.originalname}': expected ${appConfig.embedding.dimension}, got ${values?.length ?? 0}`,
+          );
+        }
+
+        return {
+          id: `${documentId}_${i}`,
+          values,
+          metadata: {
+            documentId,
+            chunkId: uuidv4(),
+            filename: file.originalname,
+            source: file.path,
+            mimeType: file.mimetype,
+            pageNumber: 1, // PDF-specific pages would need per-chunk tracking
+            chunkIndex: chunk.index,
+            createdAt: now,
+            updatedAt: now,
+            namespace,
+            text: chunk.text,
+          },
+        };
+      });
 
       // 5. Upsert into Pinecone
       await this.pineconeService.upsertVectors(vectors, namespace);

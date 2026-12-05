@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 import { motion } from "framer-motion";
 import {
   BarChart2,
@@ -8,6 +8,10 @@ import {
   Loader2,
   AlertCircle,
   RefreshCw,
+  MessageSquare,
+  HardDrive,
+  Activity,
+  Clock,
 } from "lucide-react";
 import {
   BarChart,
@@ -18,121 +22,227 @@ import {
   Tooltip as RechartsTooltip,
   ResponsiveContainer,
   Cell,
+  PieChart,
+  Pie,
 } from "recharts";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Card,
+  CardContent,
+  CardHeader,
+  CardTitle,
+  CardDescription,
+} from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { useStatistics } from "@/hooks/useDocuments";
+import { useStatistics, useDocuments } from "@/hooks/useDocuments";
+import { useQuery } from "@tanstack/react-query";
+import { chatApi } from "@/api/client";
+import {
+  formatFileSize,
+  formatRelativeTime,
+  getFileExtension,
+  cn,
+} from "@/lib/utils";
 
-const COLORS = [
-  "hsl(252,87%,67%)",
-  "hsl(190,90%,50%)",
-  "hsl(142,72%,50%)",
-  "hsl(38,92%,60%)",
+const ROSE_PALETTE = [
+  "#D9A0A9",
+  "#BE667C",
+  "#E8BBC3",
+  "#9E4B60",
+  "#7D394A",
 ];
 
 export function StatisticsPage(): React.JSX.Element {
-  const { data: stats, isLoading, isError, refetch } = useStatistics();
+  const {
+    data: stats,
+    isLoading: statsLoading,
+    isError: statsError,
+    refetch: refetchStats,
+  } = useStatistics();
+  const {
+    data: documents = [],
+    isLoading: docsLoading,
+    refetch: refetchDocs,
+  } = useDocuments();
+  const {
+    data: sessions = [],
+    isLoading: sessionsLoading,
+    refetch: refetchSessions,
+  } = useQuery({
+    queryKey: ["sessions"],
+    queryFn: chatApi.getSessions,
+    refetchInterval: 15_000,
+  });
 
-  const namespaceChartData = stats && stats.namespaceStats
-    ? Object.entries(stats.namespaceStats).map(([ns, val]) => ({
-        name: ns,
-        vectors: val.vectorCount,
-      }))
-    : [];
+  const isLoading = statsLoading || docsLoading || sessionsLoading;
 
-  const statCards = [
+  const handleRefreshAll = (): void => {
+    void Promise.all([refetchStats(), refetchDocs(), refetchSessions()]);
+  };
+
+  const namespaceChartData = useMemo(() => {
+    if (!stats?.namespaceStats) return [];
+    return Object.entries(stats.namespaceStats).map(([ns, val]) => ({
+      name: ns || "default",
+      vectors: val.vectorCount,
+    }));
+  }, [stats]);
+
+  const fileFormatData = useMemo(() => {
+    const counts: Record<string, number> = {};
+    documents.forEach((doc) => {
+      const ext = getFileExtension(doc.filename);
+      counts[ext] = (counts[ext] ?? 0) + 1;
+    });
+    return Object.entries(counts).map(([name, count]) => ({
+      name,
+      count,
+    }));
+  }, [documents]);
+
+  const totalStorageBytes = useMemo(
+    () => documents.reduce((acc, d) => acc + d.size, 0),
+    [documents],
+  );
+
+  const totalMessages = useMemo(
+    () => sessions.reduce((acc, s) => acc + s.messageCount, 0),
+    [sessions],
+  );
+
+  const totalUserQueries = useMemo(
+    () => sessions.reduce((acc, s) => acc + Math.ceil(s.messageCount / 2), 0),
+    [sessions],
+  );
+
+  const recentActivity = useMemo(() => {
+    const docItems = documents.map((d) => ({
+      id: `doc-${d.id}`,
+      type: "document" as const,
+      title: d.filename,
+      subtitle: `${d.chunkCount} chunks indexed · ${d.namespace}`,
+      timestamp: d.createdAt,
+    }));
+    const sessionItems = sessions.map((s) => ({
+      id: `chat-${s.sessionId}`,
+      type: "chat" as const,
+      title: s.lastMessage || "Conversation session",
+      subtitle: `${s.messageCount} message${s.messageCount !== 1 ? "s" : ""} · ${s.namespace}`,
+      timestamp: s.updatedAt,
+    }));
+
+    return [...docItems, ...sessionItems]
+      .sort(
+        (a, b) =>
+          new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime(),
+      )
+      .slice(0, 8);
+  }, [documents, sessions]);
+
+  const kpiCards = [
     {
       label: "Total Documents",
       value: stats?.totalDocuments ?? 0,
+      hint: "Indexed in library",
       icon: FileText,
-      color: "text-violet-400",
-      bg: "bg-violet-500/10",
     },
     {
-      label: "Total Chunks",
+      label: "Indexed Chunks",
       value: stats?.totalChunks ?? 0,
+      hint: `${(stats?.averageChunksPerDocument ?? 0).toFixed(1)} avg / doc`,
       icon: Layers,
-      color: "text-cyan-400",
-      bg: "bg-cyan-500/10",
     },
     {
-      label: "Namespaces",
+      label: "Session Queries",
+      value: totalUserQueries,
+      hint: `${sessions.length} active session${sessions.length !== 1 ? "s" : ""}`,
+      icon: MessageSquare,
+    },
+    {
+      label: "Active Namespaces",
       value: stats?.namespaces.length ?? 0,
+      hint: formatFileSize(totalStorageBytes) + " total source size",
       icon: Database,
-      color: "text-emerald-400",
-      bg: "bg-emerald-500/10",
-    },
-    {
-      label: "Avg Chunks / Doc",
-      value: (stats?.averageChunksPerDocument ?? 0).toFixed(1),
-      icon: BarChart2,
-      color: "text-amber-400",
-      bg: "bg-amber-500/10",
     },
   ];
 
   return (
-    <div className="flex flex-col h-full overflow-hidden">
+    <div className="flex flex-col h-full overflow-hidden bg-background">
       {/* Header */}
-      <div className="px-8 py-6 border-b border-border shrink-0 flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-primary/20 border border-primary/30">
-            <BarChart2 className="h-5 w-5 text-primary" />
+      <header className="px-5 sm:px-8 py-5 border-b border-border bg-secondary/50 shrink-0">
+        <div className="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-3.5">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-card border border-rosegold/40">
+              <BarChart2 className="h-5 w-5 text-rosegold" />
+            </div>
+            <div>
+              <p className="text-[10px] font-bold tracking-[0.18em] uppercase text-rosegold">
+                KNOWLIX AI · ANALYTICS
+              </p>
+              <h1 className="text-xl sm:text-2xl font-bold text-foreground">
+                Knowledge Intelligence Metrics
+              </h1>
+              <p className="text-xs sm:text-sm text-muted-foreground">
+                {stats?.lastUpdated
+                  ? `Live index telemetry · Last synced ${new Date(stats.lastUpdated).toLocaleTimeString()}`
+                  : "Real-time vector store, document ingestion, and session metrics"}
+              </p>
+            </div>
           </div>
-          <div>
-            <h1 className="text-xl font-bold">Statistics</h1>
-            <p className="text-sm text-muted-foreground">
-              {stats?.lastUpdated
-                ? `Last updated: ${new Date(stats.lastUpdated).toLocaleTimeString()}`
-                : "Index overview"}
-            </p>
-          </div>
+
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={handleRefreshAll}
+            className="gap-1.5"
+          >
+            <RefreshCw className="h-3.5 w-3.5 text-rosegold" />
+            <span>Refresh</span>
+          </Button>
         </div>
-        <Button variant="ghost" size="icon" onClick={() => void refetch()}>
-          <RefreshCw className="h-4 w-4" />
-        </Button>
-      </div>
+      </header>
 
       <ScrollArea className="flex-1">
-        <div className="px-8 py-6 space-y-6">
+        <div className="px-5 sm:px-8 py-6 max-w-6xl mx-auto space-y-6">
           {isLoading ? (
-            <div className="flex items-center justify-center h-48">
-              <Loader2 className="h-6 w-6 animate-spin text-primary" />
+            <div className="flex items-center justify-center h-52">
+              <Loader2 className="h-6 w-6 animate-spin text-rosegold" />
             </div>
-          ) : isError ? (
-            <div className="flex flex-col items-center justify-center h-48 gap-3 text-muted-foreground">
-              <AlertCircle className="h-8 w-8" />
-              <p>Failed to load statistics</p>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => void refetch()}
-              >
+          ) : statsError ? (
+            <div className="flex flex-col items-center justify-center h-52 gap-3 text-muted-foreground glass-card">
+              <AlertCircle className="h-8 w-8 text-rosegold" />
+              <p className="text-sm">Failed to load statistics from backend</p>
+              <Button variant="outline" size="sm" onClick={handleRefreshAll}>
                 Retry
               </Button>
             </div>
           ) : (
             <>
-              {/* Stat cards */}
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-                {statCards.map((card, i) => (
+              {/* KPI Cards */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                {kpiCards.map((card, i) => (
                   <motion.div
                     key={card.label}
-                    initial={{ opacity: 0, y: 12 }}
+                    initial={{ opacity: 0, y: 10 }}
                     animate={{ opacity: 1, y: 0 }}
-                    transition={{ delay: i * 0.08 }}
+                    transition={{ delay: i * 0.06 }}
                   >
-                    <Card className="hover:border-primary/20 transition-colors">
+                    <Card className="hover:border-rosegold/40 transition-colors">
                       <CardContent className="p-5">
-                        <div
-                          className={`inline-flex h-9 w-9 items-center justify-center rounded-xl ${card.bg} mb-3`}
-                        >
-                          <card.icon className={`h-5 w-5 ${card.color}`} />
+                        <div className="flex items-center justify-between mb-3">
+                          <span className="text-xs font-medium text-muted-foreground">
+                            {card.label}
+                          </span>
+                          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-secondary border border-rosegold/25">
+                            <card.icon className="h-4 w-4 text-rosegold" />
+                          </div>
                         </div>
-                        <div className="text-2xl font-bold">{card.value}</div>
-                        <div className="text-xs text-muted-foreground mt-0.5">
-                          {card.label}
+                        <div className="text-2xl sm:text-3xl font-bold text-foreground">
+                          {card.value}
+                        </div>
+                        <div className="text-[11px] text-muted-foreground mt-1">
+                          {card.hint}
                         </div>
                       </CardContent>
                     </Card>
@@ -140,101 +250,285 @@ export function StatisticsPage(): React.JSX.Element {
                 ))}
               </div>
 
-              {/* Namespace chart */}
-              {namespaceChartData.length > 0 && (
-                <motion.div
-                  initial={{ opacity: 0, y: 12 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ delay: 0.3 }}
-                >
-                  <Card>
-                    <CardHeader>
-                      <CardTitle className="text-base">
-                        Vectors by Namespace
-                      </CardTitle>
-                    </CardHeader>
-                    <CardContent>
+              {/* Charts Row */}
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+                {/* Vectors by Namespace */}
+                <Card className="lg:col-span-2">
+                  <CardHeader>
+                    <CardTitle className="text-base">
+                      Vectors by Namespace
+                    </CardTitle>
+                    <CardDescription>
+                      Live vector count reported by Pinecone index stats
+                    </CardDescription>
+                  </CardHeader>
+                  <CardContent>
+                    {namespaceChartData.length === 0 ? (
+                      <div className="flex flex-col items-center justify-center h-[240px] text-center text-xs text-muted-foreground border border-dashed border-border rounded-xl">
+                        <Database className="h-7 w-7 text-rosegold/50 mb-2" />
+                        No Pinecone namespace vectors recorded yet.
+                      </div>
+                    ) : (
                       <ResponsiveContainer width="100%" height={240}>
                         <BarChart
                           data={namespaceChartData}
-                          margin={{ top: 0, right: 0, bottom: 0, left: 0 }}
+                          margin={{ top: 8, right: 12, bottom: 0, left: -12 }}
                         >
                           <CartesianGrid
                             strokeDasharray="3 3"
-                            stroke="hsl(222 47% 20%)"
+                            stroke="#49303A"
+                            vertical={false}
                           />
                           <XAxis
                             dataKey="name"
-                            tick={{ fontSize: 12, fill: "hsl(215 20% 65%)" }}
+                            tick={{ fontSize: 12, fill: "#C4AEB5" }}
+                            axisLine={{ stroke: "#49303A" }}
+                            tickLine={false}
                           />
                           <YAxis
-                            tick={{ fontSize: 12, fill: "hsl(215 20% 65%)" }}
+                            tick={{ fontSize: 12, fill: "#C4AEB5" }}
+                            axisLine={false}
+                            tickLine={false}
+                            allowDecimals={false}
                           />
                           <RechartsTooltip
+                            cursor={{ fill: "rgba(217,160,169,0.08)" }}
                             contentStyle={{
-                              background: "hsl(222 47% 13%)",
-                              border: "1px solid hsl(222 47% 20%)",
-                              borderRadius: 8,
+                              background: "#24141D",
+                              border: "1px solid #49303A",
+                              borderRadius: 10,
+                              color: "#F8EDF0",
                               fontSize: 12,
                             }}
                           />
-                          <Bar dataKey="vectors" radius={[4, 4, 0, 0]}>
+                          <Bar dataKey="vectors" radius={[6, 6, 0, 0]} maxBarSize={56}>
                             {namespaceChartData.map((_, idx) => (
                               <Cell
                                 key={idx}
-                                fill={COLORS[idx % COLORS.length]}
+                                fill={ROSE_PALETTE[idx % ROSE_PALETTE.length]}
                               />
                             ))}
                           </Bar>
                         </BarChart>
                       </ResponsiveContainer>
-                    </CardContent>
-                  </Card>
-                </motion.div>
-              )}
+                    )}
+                  </CardContent>
+                </Card>
 
-              {/* Namespace list */}
-              {stats && stats.namespaces.length > 0 && (
-                <motion.div
-                  initial={{ opacity: 0, y: 12 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ delay: 0.4 }}
-                >
-                  <Card>
-                    <CardHeader>
-                      <CardTitle className="text-base">
-                        Active Namespaces
-                      </CardTitle>
-                    </CardHeader>
-                    <CardContent>
-                      <div className="space-y-2">
-                        {stats.namespaces.map((ns) => {
-                          const vectorCount =
-                            stats.namespaceStats[ns]?.vectorCount ?? 0;
-                          return (
-                            <div
-                              key={ns}
-                              className="flex items-center justify-between py-2 border-b border-border last:border-0"
-                            >
-                              <div className="flex items-center gap-2">
-                                <div className="h-2 w-2 rounded-full bg-primary" />
-                                <span className="text-sm font-mono">{ns}</span>
-                              </div>
-                              <span className="text-sm text-muted-foreground">
-                                {vectorCount} vectors
-                              </span>
-                            </div>
-                          );
-                        })}
+                {/* Document Formats */}
+                <Card>
+                  <CardHeader>
+                    <CardTitle className="text-base">
+                      Document Formats
+                    </CardTitle>
+                    <CardDescription>
+                      Breakdown of uploaded source types
+                    </CardDescription>
+                  </CardHeader>
+                  <CardContent>
+                    {fileFormatData.length === 0 ? (
+                      <div className="flex flex-col items-center justify-center h-[240px] text-center text-xs text-muted-foreground border border-dashed border-border rounded-xl">
+                        <FileText className="h-7 w-7 text-rosegold/50 mb-2" />
+                        Upload documents to view format distribution.
                       </div>
-                    </CardContent>
-                  </Card>
-                </motion.div>
-              )}
+                    ) : (
+                      <div className="space-y-4">
+                        <ResponsiveContainer width="100%" height={170}>
+                          <PieChart>
+                            <Pie
+                              data={fileFormatData}
+                              dataKey="count"
+                              nameKey="name"
+                              innerRadius={44}
+                              outerRadius={70}
+                              paddingAngle={3}
+                            >
+                              {fileFormatData.map((_, idx) => (
+                                <Cell
+                                  key={idx}
+                                  fill={ROSE_PALETTE[idx % ROSE_PALETTE.length]}
+                                  stroke="#140B10"
+                                  strokeWidth={2}
+                                />
+                              ))}
+                            </Pie>
+                            <RechartsTooltip
+                              contentStyle={{
+                                background: "#24141D",
+                                border: "1px solid #49303A",
+                                borderRadius: 10,
+                                color: "#F8EDF0",
+                                fontSize: 12,
+                              }}
+                            />
+                          </PieChart>
+                        </ResponsiveContainer>
+                        <div className="flex flex-wrap justify-center gap-2">
+                          {fileFormatData.map((entry, idx) => (
+                            <div
+                              key={entry.name}
+                              className="flex items-center gap-1.5 text-xs text-muted-foreground"
+                            >
+                              <span
+                                className="h-2.5 w-2.5 rounded-full"
+                                style={{
+                                  backgroundColor:
+                                    ROSE_PALETTE[idx % ROSE_PALETTE.length],
+                                }}
+                              />
+                              <span className="font-mono text-foreground">
+                                {entry.name}
+                              </span>
+                              <span>({entry.count})</span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </CardContent>
+                </Card>
+              </div>
+
+              {/* Processing Stats + Recent Activity */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+                {/* Processing Statistics */}
+                <Card>
+                  <CardHeader>
+                    <CardTitle className="text-base flex items-center gap-2">
+                      <HardDrive className="h-4 w-4 text-rosegold" />
+                      Processing & Storage Overview
+                    </CardTitle>
+                    <CardDescription>
+                      Computed from live document and session repositories
+                    </CardDescription>
+                  </CardHeader>
+                  <CardContent className="space-y-3">
+                    <MetricRow
+                      label="Total Source Storage"
+                      value={formatFileSize(totalStorageBytes)}
+                    />
+                    <MetricRow
+                      label="Successfully Indexed Files"
+                      value={`${documents.filter((d) => d.chunkCount > 0).length} / ${documents.length}`}
+                    />
+                    <MetricRow
+                      label="Average Chunks per Document"
+                      value={(stats?.averageChunksPerDocument ?? 0).toFixed(1)}
+                    />
+                    <MetricRow
+                      label="Total Session Messages"
+                      value={String(totalMessages)}
+                    />
+
+                    {stats && stats.namespaces.length > 0 && (
+                      <div className="pt-2">
+                        <p className="text-xs font-medium text-muted-foreground mb-2">
+                          Active Namespaces
+                        </p>
+                        <div className="space-y-1.5">
+                          {stats.namespaces.map((ns) => {
+                            const vectorCount =
+                              stats.namespaceStats[ns]?.vectorCount ?? 0;
+                            return (
+                              <div
+                                key={ns}
+                                className="flex items-center justify-between rounded-lg bg-secondary/70 border border-border px-3 py-2 text-xs"
+                              >
+                                <div className="flex items-center gap-2">
+                                  <span className="h-2 w-2 rounded-full bg-rosegold" />
+                                  <span className="font-mono text-foreground">
+                                    {ns}
+                                  </span>
+                                </div>
+                                <span className="text-muted-foreground">
+                                  {vectorCount} vectors
+                                </span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </CardContent>
+                </Card>
+
+                {/* Recent Activity */}
+                <Card>
+                  <CardHeader>
+                    <CardTitle className="text-base flex items-center gap-2">
+                      <Activity className="h-4 w-4 text-rosegold" />
+                      Recent Activity
+                    </CardTitle>
+                    <CardDescription>
+                      Latest document ingestions and active chat sessions
+                    </CardDescription>
+                  </CardHeader>
+                  <CardContent>
+                    {recentActivity.length === 0 ? (
+                      <div className="flex flex-col items-center justify-center py-10 text-center text-xs text-muted-foreground border border-dashed border-border rounded-xl">
+                        <Clock className="h-7 w-7 text-rosegold/50 mb-2" />
+                        No recent document uploads or chat activity yet.
+                      </div>
+                    ) : (
+                      <div className="space-y-2.5">
+                        {recentActivity.map((item) => (
+                          <div
+                            key={item.id}
+                            className="flex items-center justify-between gap-3 rounded-xl bg-secondary/70 border border-border px-3.5 py-2.5 text-xs"
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <div
+                                className={cn(
+                                  "flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border",
+                                  item.type === "document"
+                                    ? "bg-card border-rosegold/35 text-rosegold"
+                                    : "bg-primary/20 border-rosegold/35 text-rosegold-light",
+                                )}
+                              >
+                                {item.type === "document" ? (
+                                  <FileText className="h-3.5 w-3.5" />
+                                ) : (
+                                  <MessageSquare className="h-3.5 w-3.5" />
+                                )}
+                              </div>
+                              <div className="min-w-0">
+                                <p className="font-medium text-foreground truncate">
+                                  {item.title}
+                                </p>
+                                <p className="text-[11px] text-muted-foreground truncate">
+                                  {item.subtitle}
+                                </p>
+                              </div>
+                            </div>
+                            <Badge variant="outline" className="text-[10px] shrink-0">
+                              {formatRelativeTime(item.timestamp)}
+                            </Badge>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </CardContent>
+                </Card>
+              </div>
             </>
           )}
         </div>
       </ScrollArea>
+    </div>
+  );
+}
+
+function MetricRow({
+  label,
+  value,
+}: {
+  label: string;
+  value: string;
+}): React.JSX.Element {
+  return (
+    <div className="flex items-center justify-between py-2 border-b border-border/80 last:border-0 text-sm">
+      <span className="text-muted-foreground">{label}</span>
+      <span className="font-semibold font-mono text-foreground">{value}</span>
     </div>
   );
 }

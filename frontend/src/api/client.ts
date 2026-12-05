@@ -22,9 +22,14 @@ const api: AxiosInstance = axios.create({
 api.interceptors.response.use(
   (response) => response,
   (error: AxiosError<ApiResponse>) => {
+    const serverMessage = error.response?.data?.error?.message;
     const msg =
-      error.response?.data?.error?.message ??
-      error.message ??
+      serverMessage ??
+      (error.code === "ECONNABORTED"
+        ? "Request timed out while processing the document. Please try again."
+        : !error.response
+          ? "Unable to reach the Knowlix AI backend server. Please verify it is running."
+          : error.message) ??
       "An error occurred";
     return Promise.reject(new Error(msg));
   },
@@ -62,6 +67,7 @@ export const documentsApi = {
       formData,
       {
         headers: { "Content-Type": "multipart/form-data" },
+        timeout: 180000,
         onUploadProgress: (e) => {
           if (e.total) onProgress?.(Math.round((e.loaded / e.total) * 100));
         },
@@ -84,6 +90,15 @@ export const documentsApi = {
 
 // ─── Chat ──────────────────────────────────────────────────────────────────
 
+export interface SessionHistoryResponse {
+  sessionId: string;
+  messages: Array<{
+    role: "user" | "assistant" | "system";
+    content: string;
+    timestamp: string;
+  }>;
+}
+
 export const chatApi = {
   send: async (
     message: string,
@@ -102,6 +117,13 @@ export const chatApi = {
     const { data } =
       await api.get<ApiResponse<ChatSession[]>>("/api/chat/sessions");
     return data.data ?? [];
+  },
+
+  getSession: async (sessionId: string): Promise<SessionHistoryResponse> => {
+    const { data } = await api.get<ApiResponse<SessionHistoryResponse>>(
+      `/api/chat/sessions/${sessionId}`,
+    );
+    return data.data!;
   },
 
   deleteSession: async (sessionId: string): Promise<void> => {
@@ -129,8 +151,22 @@ export const settingsApi = {
 // ─── Health ────────────────────────────────────────────────────────────────
 
 export const healthApi = {
-  check: async (): Promise<{ status: string }> => {
-    const { data } = await api.get<ApiResponse<{ status: string }>>("/health");
+  check: async (): Promise<{
+    status: string;
+    app?: string;
+    version?: string;
+    environment?: string;
+    uptime?: number;
+  }> => {
+    const { data } = await api.get<
+      ApiResponse<{
+        status: string;
+        app?: string;
+        version?: string;
+        environment?: string;
+        uptime?: number;
+      }>
+    >("/health");
     return data.data!;
   },
 };

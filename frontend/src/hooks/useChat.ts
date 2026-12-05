@@ -1,4 +1,5 @@
 import { useCallback, useRef } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useChatContext } from "../contexts/ChatContext";
 import { chatApi } from "../api/client";
 import { ChatMessage, SourceCitation, Timings } from "../types";
@@ -11,12 +12,18 @@ import { useSettings } from "./useSettings";
 export function useChat(): {
   sendMessage: (message: string) => Promise<void>;
   sendStreamMessage: (message: string) => Promise<void>;
+  stopStreaming: () => void;
   isLoading: boolean;
   isStreaming: boolean;
 } {
   const ctx = useChatContext();
+  const queryClient = useQueryClient();
   const { data: settings } = useSettings();
   const abortRef = useRef<AbortController | null>(null);
+
+  const stopStreaming = useCallback(() => {
+    abortRef.current?.abort();
+  }, []);
 
   const sendMessage = useCallback(
     async (message: string) => {
@@ -44,18 +51,18 @@ export function useChat(): {
           timings: response.timings,
         };
         ctx.addMessage(assistantMsg);
+        void queryClient.invalidateQueries({ queryKey: ["sessions"] });
       } finally {
         ctx.setLoading(false);
       }
     },
-    [ctx, settings],
+    [ctx, settings, queryClient],
   );
 
   const sendStreamMessage = useCallback(
     async (message: string) => {
       if (ctx.isLoading || ctx.isStreaming) return;
 
-      // Abort previous stream if any
       abortRef.current?.abort();
       abortRef.current = new AbortController();
 
@@ -81,6 +88,7 @@ export function useChat(): {
       let fullContent = "";
       let sources: SourceCitation[] = [];
       let timings: Timings | undefined;
+      let streamError: string | null = null;
 
       try {
         const namespace = settings?.namespace ?? ctx.currentNamespace;
@@ -95,12 +103,17 @@ export function useChat(): {
           signal: abortRef.current.signal,
         });
 
+        if (!response.ok) {
+          throw new Error(`Request failed (${response.status})`);
+        }
+
         const reader = response.body?.getReader();
         const decoder = new TextDecoder();
 
         if (!reader) throw new Error("No response body");
 
         let buffer = "";
+        let currentEvent = "";
         while (true) {
           const { done, value } = await reader.read();
           if (done) break;
@@ -110,16 +123,22 @@ export function useChat(): {
           buffer = lines.pop() ?? "";
 
           for (const line of lines) {
-            if (line.startsWith("data: ")) {
+            if (line.startsWith("event: ")) {
+              currentEvent = line.slice(7).trim();
+            } else if (line.startsWith("data: ")) {
               const raw = line.slice(6).trim();
               if (!raw) continue;
 
               try {
                 const parsed = JSON.parse(raw) as Record<string, unknown>;
-                // SSE event handling based on event type is done via previous lines
+                if (currentEvent === "error" || "message" in parsed) {
+                  if (typeof parsed.message === "string" && !("content" in parsed)) {
+                    streamError = parsed.message;
+                  }
+                }
                 if ("content" in parsed) {
                   fullContent += parsed.content as string;
-                  ctx.updateLastMessage(fullContent);
+                  ctx.updateLastMessage(fullContent, undefined, undefined, true);
                 } else if ("sources" in parsed) {
                   sources = parsed.sources as SourceCitation[];
                 } else if ("sessionId" in parsed) {
@@ -128,36 +147,34 @@ export function useChat(): {
               } catch {
                 // non-JSON line, skip
               }
-            } else if (line.startsWith("event: ")) {
-              // event type line — handled with subsequent data line
             }
           }
         }
       } catch (err) {
         if ((err as Error).name !== "AbortError") {
-          ctx.updateLastMessage(
-            "⚠️ An error occurred while streaming the response.",
-          );
+          streamError =
+            err instanceof Error
+              ? err.message
+              : "An error occurred while streaming the response.";
         }
       } finally {
-        ctx.updateLastMessage(
-          fullContent || "⚠️ No response received.",
-          sources,
-        );
+        const finalContent =
+          fullContent ||
+          (streamError
+            ? `Unable to generate a response: ${streamError}`
+            : "Generation stopped.");
+        ctx.updateLastMessage(finalContent, sources, timings, false);
         ctx.setStreaming(false);
-        // attach timings to last message
-        if (timings) {
-          // update happens via updateLastMessage — timings are not stored in that fn
-          // but they'll be available on next re-render if we track them externally
-        }
+        void queryClient.invalidateQueries({ queryKey: ["sessions"] });
       }
     },
-    [ctx, settings],
+    [ctx, settings, queryClient],
   );
 
   return {
     sendMessage,
     sendStreamMessage,
+    stopStreaming,
     isLoading: ctx.isLoading,
     isStreaming: ctx.isStreaming,
   };

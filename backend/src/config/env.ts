@@ -11,12 +11,13 @@ const envSchema = z.object({
 
   // Groq LLM
   GROQ_API_KEY: z.string().min(1, 'GROQ_API_KEY is required'),
-  GROQ_MODEL: z.string().default('llama-3.3-70b-versatile'),
+  GROQ_MODEL: z.string().default('openai/gpt-oss-120b'),
 
 
   // Pinecone
   PINECONE_API_KEY: z.string().min(1, 'PINECONE_API_KEY is required'),
   PINECONE_INDEX: z.string().min(1, 'PINECONE_INDEX is required'),
+  PINECONE_INDEX_HOST: z.string().optional(),
   PINECONE_NAMESPACE: z.string().default('default'),
 
   // File Upload

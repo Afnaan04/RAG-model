@@ -23,8 +23,11 @@ export const appConfig = {
   pinecone: {
     apiKey: env.PINECONE_API_KEY,
     index: env.PINECONE_INDEX,
+    indexHost: env.PINECONE_INDEX_HOST?.trim() || undefined,
     namespace: env.PINECONE_NAMESPACE,
     topK: env.TOP_K,
+    timeoutMs: 45_000,
+    maxRetries: 3,
   },
 
   upload: {

@@ -5,7 +5,7 @@ import React, {
   useCallback,
   ReactNode,
 } from "react";
-import { ChatMessage, SourceCitation } from "../types";
+import { ChatMessage, SourceCitation, Timings } from "../types";
 import { generateSessionId } from "../lib/utils";
 
 interface ChatContextValue {
@@ -14,13 +14,21 @@ interface ChatContextValue {
   isLoading: boolean;
   isStreaming: boolean;
   currentNamespace: string;
+  draftInput: string;
   addMessage: (message: ChatMessage) => void;
-  updateLastMessage: (content: string, sources?: SourceCitation[]) => void;
+  updateLastMessage: (
+    content: string,
+    sources?: SourceCitation[],
+    timings?: Timings,
+    stillStreaming?: boolean,
+  ) => void;
   setLoading: (loading: boolean) => void;
   setStreaming: (streaming: boolean) => void;
   clearChat: () => void;
   newSession: () => void;
+  loadSession: (sessionId: string, messages: ChatMessage[]) => void;
   setNamespace: (ns: string) => void;
+  setDraftInput: (draft: string) => void;
 }
 
 const ChatContext = createContext<ChatContextValue | null>(null);
@@ -35,13 +43,19 @@ export function ChatProvider({
   const [isLoading, setLoading] = useState(false);
   const [isStreaming, setStreaming] = useState(false);
   const [currentNamespace, setNamespace] = useState("default");
+  const [draftInput, setDraftInput] = useState("");
 
   const addMessage = useCallback((message: ChatMessage) => {
     setMessages((prev) => [...prev, message]);
   }, []);
 
   const updateLastMessage = useCallback(
-    (content: string, sources?: SourceCitation[]) => {
+    (
+      content: string,
+      sources?: SourceCitation[],
+      timings?: Timings,
+      stillStreaming = false,
+    ) => {
       setMessages((prev) => {
         const last = prev[prev.length - 1];
         if (!last || last.role !== "assistant") return prev;
@@ -51,7 +65,8 @@ export function ChatProvider({
             ...last,
             content,
             sources: sources ?? last.sources,
-            isStreaming: false,
+            timings: timings ?? last.timings,
+            isStreaming: stillStreaming,
           },
         ];
       });
@@ -68,6 +83,14 @@ export function ChatProvider({
     setSessionId(generateSessionId());
   }, []);
 
+  const loadSession = useCallback(
+    (targetSessionId: string, loadedMessages: ChatMessage[]) => {
+      setSessionId(targetSessionId);
+      setMessages(loadedMessages);
+    },
+    [],
+  );
+
   return (
     <ChatContext.Provider
       value={{
@@ -76,13 +99,16 @@ export function ChatProvider({
         isLoading,
         isStreaming,
         currentNamespace,
+        draftInput,
         addMessage,
         updateLastMessage,
         setLoading,
         setStreaming,
         clearChat,
         newSession,
+        loadSession,
         setNamespace,
+        setDraftInput,
       }}
     >
       {children}

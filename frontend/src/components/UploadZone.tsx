@@ -2,18 +2,20 @@ import React, { useCallback, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Upload,
-  File,
+  FileText,
   X,
   CheckCircle2,
   AlertCircle,
   Loader2,
+  Clock,
+  RotateCcw,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { Badge } from "@/components/ui/badge";
 import { useUploadDocuments } from "@/hooks/useDocuments";
 import { toast } from "@/hooks/useToast";
-import { cn, formatFileSize } from "@/lib/utils";
+import { cn, formatFileSize, getFileExtension } from "@/lib/utils";
 
 interface FileItem {
   file: File;
@@ -21,6 +23,7 @@ interface FileItem {
   progress: number;
   status: "pending" | "uploading" | "done" | "error";
   error?: string;
+  retryable?: boolean;
 }
 
 interface UploadZoneProps {
@@ -48,13 +51,17 @@ export function UploadZone({
   };
 
   const addFiles = useCallback((incoming: FileList | File[]): void => {
-    const newItems: FileItem[] = Array.from(incoming).map((file) => ({
-      file,
-      id: `${file.name}-${Date.now()}`,
-      progress: 0,
-      status: validateFile(file) ? "error" : "pending",
-      error: validateFile(file) ?? undefined,
-    }));
+    const newItems: FileItem[] = Array.from(incoming).map((file, idx) => {
+      const error = validateFile(file);
+      return {
+        file,
+        id: `${file.name}-${Date.now()}-${idx}`,
+        progress: 0,
+        status: error ? "error" : "pending",
+        error: error ?? undefined,
+        retryable: !error,
+      };
+    });
     setFiles((prev) => [...prev, ...newItems]);
   }, []);
 
@@ -76,24 +83,32 @@ export function UploadZone({
     setFiles((prev) => prev.filter((f) => f.id !== id));
   };
 
-  const handleUpload = async (): Promise<void> => {
-    const pendingFiles = files.filter((f) => f.status === "pending");
-    if (pendingFiles.length === 0) return;
+  const clearCompleted = (): void => {
+    setFiles((prev) => prev.filter((f) => f.status !== "done"));
+  };
+
+  const uploadItems = async (targetItems: FileItem[]): Promise<void> => {
+    if (targetItems.length === 0) return;
+    const targetIds = new Set(targetItems.map((item) => item.id));
 
     setFiles((prev) =>
       prev.map((f) =>
-        f.status === "pending" ? { ...f, status: "uploading" } : f,
+        targetIds.has(f.id)
+          ? { ...f, status: "uploading", progress: 5, error: undefined }
+          : f,
       ),
     );
 
     try {
-      await upload({
-        files: pendingFiles.map((f) => f.file),
+      const result = await upload({
+        files: targetItems.map((f) => f.file),
         namespace,
         onProgress: (p) => {
           setFiles((prev) =>
             prev.map((f) =>
-              f.status === "uploading" ? { ...f, progress: p } : f,
+              targetIds.has(f.id) && f.status === "uploading"
+                ? { ...f, progress: p }
+                : f,
             ),
           );
         },
@@ -101,39 +116,67 @@ export function UploadZone({
 
       setFiles((prev) =>
         prev.map((f) =>
-          f.status === "uploading"
-            ? { ...f, status: "done", progress: 100 }
+          targetIds.has(f.id) && f.status === "uploading"
+            ? { ...f, status: "done", progress: 100, error: undefined }
             : f,
         ),
       );
 
       toast({
-        title: "✅ Upload successful",
-        description: `${pendingFiles.length} file(s) processed`,
+        title: "Documents indexed successfully",
+        description: `${targetItems.length} file(s) processed (${result.totalChunks} chunks created).`,
         variant: "success",
       });
       onSuccess?.();
     } catch (error) {
+      const errMessage = (error as Error).message || "Upload failed";
       setFiles((prev) =>
         prev.map((f) =>
-          f.status === "uploading"
-            ? { ...f, status: "error", error: (error as Error).message }
+          targetIds.has(f.id) && f.status === "uploading"
+            ? {
+                ...f,
+                status: "error",
+                progress: 0,
+                error: errMessage,
+                retryable: true,
+              }
             : f,
         ),
       );
       toast({
         title: "Upload failed",
-        description: (error as Error).message,
+        description: errMessage,
         variant: "destructive",
       });
     }
   };
 
+  const handleUpload = async (): Promise<void> => {
+    const pendingFiles = files.filter((f) => f.status === "pending");
+    await uploadItems(pendingFiles);
+  };
+
+  const handleRetryFile = async (item: FileItem): Promise<void> => {
+    if (isPending || !item.retryable) return;
+    await uploadItems([item]);
+  };
+
+  const handleRetryAllFailed = async (): Promise<void> => {
+    const retryableFiles = files.filter(
+      (f) => f.status === "error" && f.retryable,
+    );
+    await uploadItems(retryableFiles);
+  };
+
   const pendingCount = files.filter((f) => f.status === "pending").length;
+  const doneCount = files.filter((f) => f.status === "done").length;
+  const retryableFailedCount = files.filter(
+    (f) => f.status === "error" && f.retryable,
+  ).length;
 
   return (
-    <div className="space-y-4">
-      {/* Drop zone */}
+    <div className="space-y-5">
+      {/* Drop Zone */}
       <motion.div
         onDragEnter={(e) => {
           e.preventDefault();
@@ -142,14 +185,13 @@ export function UploadZone({
         onDragLeave={() => setDragging(false)}
         onDragOver={(e) => e.preventDefault()}
         onDrop={handleDrop}
-        animate={{
-          borderColor: isDragging ? "hsl(252 87% 67%)" : "hsl(222 47% 20%)",
-          backgroundColor: isDragging
-            ? "hsl(252 87% 67% / 0.05)"
-            : "transparent",
-        }}
-        className="relative rounded-xl border-2 border-dashed p-10 text-center cursor-pointer transition-colors"
         onClick={() => document.getElementById("file-input")?.click()}
+        className={cn(
+          "relative rounded-2xl border-2 border-dashed p-8 sm:p-12 text-center cursor-pointer transition-all duration-200",
+          isDragging
+            ? "border-rosegold bg-primary/10 shadow-[0_0_0_3px_rgba(217,160,169,0.15)]"
+            : "border-border bg-card/60 hover:border-rosegold/55 hover:bg-card/85",
+        )}
       >
         <input
           id="file-input"
@@ -161,111 +203,179 @@ export function UploadZone({
         />
 
         <motion.div
-          animate={{ scale: isDragging ? 1.1 : 1, y: isDragging ? -4 : 0 }}
-          transition={{ type: "spring", stiffness: 300, damping: 20 }}
-          className="flex flex-col items-center gap-3"
+          animate={{ scale: isDragging ? 1.06 : 1, y: isDragging ? -3 : 0 }}
+          transition={{ type: "spring", stiffness: 280, damping: 20 }}
+          className="flex flex-col items-center gap-4"
         >
           <div
             className={cn(
-              "flex h-14 w-14 items-center justify-center rounded-2xl border transition-colors",
+              "flex h-16 w-16 items-center justify-center rounded-2xl border transition-colors",
               isDragging
-                ? "bg-primary/20 border-primary/50"
-                : "bg-muted border-border",
+                ? "bg-primary/25 border-rosegold text-rosegold-light"
+                : "bg-secondary border-rosegold/35 text-rosegold",
             )}
           >
-            <Upload
-              className={cn(
-                "h-6 w-6",
-                isDragging ? "text-primary" : "text-muted-foreground",
-              )}
-            />
+            <Upload className="h-7 w-7" />
           </div>
 
           <div>
-            <p className="font-semibold text-sm">
+            <p className="font-semibold text-base text-foreground">
               {isDragging
-                ? "Drop files here"
-                : "Drag & drop files or click to browse"}
+                ? "Release files to add to Knowlix AI"
+                : "Drag & drop documents here, or click to browse"}
             </p>
-            <p className="text-xs text-muted-foreground mt-1">
-              {ALLOWED_TYPES.join(", ")} · Max {MAX_SIZE_MB}MB each
+            <p className="text-xs sm:text-sm text-muted-foreground mt-1.5">
+              Maximum {MAX_SIZE_MB} MB per file · Up to 10 files per batch
             </p>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-center gap-1.5 pt-1">
+            {["PDF", "DOCX", "TXT", "CSV", "MD"].map((ext) => (
+              <Badge key={ext} variant="secondary" className="text-[11px] font-mono">
+                .{ext.toLowerCase()}
+              </Badge>
+            ))}
           </div>
         </motion.div>
       </motion.div>
 
-      {/* File list */}
+      {/* Queue & Upload List */}
       <AnimatePresence>
         {files.length > 0 && (
           <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            className="space-y-2"
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0 }}
+            className="space-y-3"
           >
-            {files.map((item) => (
-              <motion.div
-                key={item.id}
-                initial={{ opacity: 0, x: -10 }}
-                animate={{ opacity: 1, x: 0 }}
-                exit={{ opacity: 0, x: 10 }}
-                className="glass-card p-3 flex items-center gap-3"
-              >
-                {/* Icon */}
-                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-muted text-lg">
-                  <File className="h-4 w-4 text-muted-foreground" />
-                </div>
+            <div className="flex items-center justify-between text-xs text-muted-foreground px-1">
+              <span>
+                {files.length} file{files.length !== 1 ? "s" : ""} selected
+              </span>
+              {doneCount > 0 && (
+                <button
+                  type="button"
+                  onClick={clearCompleted}
+                  className="text-rosegold hover:text-rosegold-light transition-colors"
+                >
+                  Clear completed
+                </button>
+              )}
+            </div>
 
-                {/* Info */}
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span className="text-sm font-medium truncate">
-                      {item.file.name}
-                    </span>
-                    <span className="text-xs text-muted-foreground shrink-0">
-                      {formatFileSize(item.file.size)}
-                    </span>
-                    <StatusBadge status={item.status} />
+            <div className="space-y-2.5">
+              {files.map((item) => (
+                <motion.div
+                  key={item.id}
+                  initial={{ opacity: 0, x: -10 }}
+                  animate={{ opacity: 1, x: 0 }}
+                  exit={{ opacity: 0, x: 10 }}
+                  className="glass-card p-3.5 flex items-center gap-3.5"
+                >
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-secondary border border-border">
+                    <FileText className="h-4 w-4 text-rosegold" />
                   </div>
-                  {item.status === "uploading" && (
-                    <Progress value={item.progress} className="mt-1.5 h-1" />
-                  )}
-                  {item.error && (
-                    <p className="text-xs text-destructive mt-0.5">
-                      {item.error}
-                    </p>
-                  )}
-                </div>
 
-                {/* Remove */}
-                {item.status !== "uploading" && (
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    onClick={() => removeFile(item.id)}
-                    className="shrink-0"
-                  >
-                    <X className="h-3 w-3" />
-                  </Button>
-                )}
-              </motion.div>
-            ))}
+                  <div className="flex-1 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm font-medium truncate text-foreground">
+                        {item.file.name}
+                      </span>
+                      <Badge variant="outline" className="text-[10px] font-mono">
+                        {getFileExtension(item.file.name)}
+                      </Badge>
+                      <span className="text-xs text-muted-foreground shrink-0">
+                        {formatFileSize(item.file.size)}
+                      </span>
+                      <StatusBadge status={item.status} />
+                    </div>
 
-            {/* Upload button */}
+                    {item.status === "uploading" && (
+                      <div className="mt-2 space-y-1">
+                        <Progress value={item.progress} className="h-1.5" />
+                        <p className="text-[11px] text-muted-foreground">
+                          {item.progress < 100
+                            ? `Uploading file (${item.progress}%)…`
+                            : "Extracting text, generating embeddings & indexing in Pinecone…"}
+                        </p>
+                      </div>
+                    )}
+
+                    {item.error && (
+                      <p className="text-xs text-red-300 mt-1">{item.error}</p>
+                    )}
+                  </div>
+
+                  {item.status !== "uploading" && (
+                    <div className="flex items-center gap-1 shrink-0">
+                      {item.status === "error" && item.retryable && (
+                        <Button
+                          variant="ghost"
+                          size="icon-sm"
+                          disabled={isPending}
+                          onClick={() => void handleRetryFile(item)}
+                          aria-label={`Retry ${item.file.name}`}
+                          title="Retry upload"
+                          className="text-rosegold hover:text-rosegold-light"
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" />
+                        </Button>
+                      )}
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        onClick={() => removeFile(item.id)}
+                        aria-label={`Remove ${item.file.name}`}
+                        className="text-muted-foreground hover:text-foreground"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </Button>
+                    </div>
+                  )}
+                </motion.div>
+              ))}
+            </div>
+
             {pendingCount > 0 && (
               <Button
                 onClick={() => void handleUpload()}
                 disabled={isPending}
-                className="w-full"
+                size="lg"
+                className="w-full rounded-xl"
               >
                 {isPending ? (
                   <>
                     <Loader2 className="h-4 w-4 animate-spin" />
-                    Processing…
+                    Processing & Indexing Documents…
                   </>
                 ) : (
                   <>
                     <Upload className="h-4 w-4" />
-                    Upload {pendingCount} file{pendingCount !== 1 ? "s" : ""}
+                    Upload & Index {pendingCount} File
+                    {pendingCount !== 1 ? "s" : ""}
+                  </>
+                )}
+              </Button>
+            )}
+
+            {pendingCount === 0 && retryableFailedCount > 0 && (
+              <Button
+                onClick={() => void handleRetryAllFailed()}
+                disabled={isPending}
+                size="lg"
+                variant="outline"
+                className="w-full rounded-xl border-rosegold/40 text-rosegold-light hover:bg-primary/15"
+              >
+                {isPending ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    Retrying Indexing…
+                  </>
+                ) : (
+                  <>
+                    <RotateCcw className="h-4 w-4" />
+                    Retry {retryableFailedCount} Failed File
+                    {retryableFailedCount !== 1 ? "s" : ""}
                   </>
                 )}
               </Button>
@@ -281,22 +391,26 @@ function StatusBadge({
   status,
 }: {
   status: FileItem["status"];
-}): React.JSX.Element | null {
-  const map = {
-    pending: null,
+}): React.JSX.Element {
+  const map: Record<FileItem["status"], React.JSX.Element> = {
+    pending: (
+      <Badge variant="secondary" className="text-[10px]">
+        <Clock className="h-2.5 w-2.5 mr-1 text-rosegold" /> Ready
+      </Badge>
+    ),
     uploading: (
       <Badge variant="info" className="text-[10px]">
-        <Loader2 className="h-2.5 w-2.5 animate-spin mr-1" /> Uploading
+        <Loader2 className="h-2.5 w-2.5 animate-spin mr-1" /> Processing
       </Badge>
     ),
     done: (
       <Badge variant="success" className="text-[10px]">
-        <CheckCircle2 className="h-2.5 w-2.5 mr-1" /> Done
+        <CheckCircle2 className="h-2.5 w-2.5 mr-1" /> Indexed
       </Badge>
     ),
     error: (
       <Badge variant="destructive" className="text-[10px]">
-        <AlertCircle className="h-2.5 w-2.5 mr-1" /> Error
+        <AlertCircle className="h-2.5 w-2.5 mr-1" /> Failed
       </Badge>
     ),
   };

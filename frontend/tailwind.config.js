@@ -38,6 +38,18 @@ export default {
         border: 'hsl(var(--border))',
         input: 'hsl(var(--input))',
         ring: 'hsl(var(--ring))',
+        rosegold: {
+          DEFAULT: '#D9A0A9',
+          light: '#E8BBC3',
+          deep: '#BE667C',
+        },
+        burgundy: {
+          950: '#140B10',
+          900: '#1A0E14',
+          800: '#24141D',
+          700: '#321D28',
+          600: '#49303A',
+        },
         chart: {
           1: 'hsl(var(--chart-1))',
           2: 'hsl(var(--chart-2))',
@@ -66,12 +78,10 @@ export default {
         mono: ['JetBrains Mono', 'Fira Code', 'monospace'],
       },
       animation: {
-        'fade-in': 'fadeIn 0.3s ease-in-out',
-        'slide-up': 'slideUp 0.3s ease-out',
-        'slide-in-left': 'slideInLeft 0.3s ease-out',
-        'typing': 'typing 1.2s steps(3) infinite',
+        'fade-in': 'fadeIn 0.25s ease-out',
+        'slide-up': 'slideUp 0.28s ease-out',
+        'slide-in-left': 'slideInLeft 0.25s ease-out',
         'pulse-soft': 'pulseSoft 2s cubic-bezier(0.4, 0, 0.6, 1) infinite',
-        'gradient': 'gradient 6s ease infinite',
       },
       keyframes: {
         fadeIn: {
@@ -86,18 +96,9 @@ export default {
           from: { opacity: '0', transform: 'translateX(-10px)' },
           to: { opacity: '1', transform: 'translateX(0)' },
         },
-        typing: {
-          '0%, 100%': { content: '.' },
-          '33%': { content: '..' },
-          '66%': { content: '...' },
-        },
         pulseSoft: {
           '0%, 100%': { opacity: '1' },
-          '50%': { opacity: '0.5' },
-        },
-        gradient: {
-          '0%, 100%': { backgroundPosition: '0% 50%' },
-          '50%': { backgroundPosition: '100% 50%' },
+          '50%': { opacity: '0.45' },
         },
       },
     },
