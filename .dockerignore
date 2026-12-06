@@ -1,0 +1,13 @@
+node_modules
+**/node_modules
+.git
+.gitignore
+**/.env
+**/.env.local
+backend/logs
+backend/uploads/*
+!backend/uploads/.gitkeep
+**/dist
+**/coverage
+*.log
+

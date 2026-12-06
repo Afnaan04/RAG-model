@@ -21,7 +21,7 @@ async function bootstrap(): Promise<void> {
   const app = createApp();
   const { port, nodeEnv } = appConfig.server;
 
-  const server = app.listen(port, () => {
+  const server = app.listen(port, '0.0.0.0', () => {
     logger.info(`🚀 Enterprise RAG Assistant started`, {
       port,
       environment: nodeEnv,

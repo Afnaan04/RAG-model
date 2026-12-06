@@ -1,4 +1,14 @@
-# Enterprise RAG Assistant
+---
+title: Knowlix AI
+emoji: 🧠
+colorFrom: pink
+colorTo: red
+sdk: docker
+app_port: 7860
+pinned: false
+---
+
+# Knowlix AI — Enterprise RAG Assistant
 
 ## Overview
 
